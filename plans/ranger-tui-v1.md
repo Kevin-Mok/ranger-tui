@@ -551,3 +551,14 @@ Evidence and review notes: added here as each card lands (command, exit code, co
 - C1: one retry. Review found marks on hidden files, no cursor in a fresh directory, wrong backward
   search and tab reordering. All four were reproduced with the real `arrange`, then fixed.
 - After wave 1: 111 tests pass, `tsc` clean.
+
+### Interface and integration, 2026-12-22
+
+- C2 was stopped after about an hour without screen code and split into three tasks. All three are merged.
+- `bun run test`: 251 and 7 pass. `tsc` exits 0. `parity ok: 1282 keys, 257 unreachable`.
+- One preview test failed once in five parallel full runs. It is timing under load, not reproduced alone.
+- Real app in tmux on a scratch directory: move, copy, paste twice, rename, delete with `n` then `y`, filter, new tab,
+  help, editor and back, failed shell command, 80 and 50 columns, image, PDF, the `flc` shortcut and quit. The
+  terminal was restored (`icanon`, `echo`).
+- `r` opens ranger-tui and `ro` opens ranger (`linux-config` de551219).
+- Still to confirm by eye in kitty: sharp images, and recolouring while the app is open.
