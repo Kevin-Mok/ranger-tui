@@ -293,20 +293,73 @@ describe("copy and move (rules 3, 4, 5)", () => {
     expect(await readFile(join(dst, "a.txt_"), "utf8")).toBe("new")
   })
 
-  test("refuses to copy a directory into itself", async () => {
+  test("copies a directory into its own parent without overwrite as name_, then name_0", async () => {
+    const root = await temp()
+    const d = join(root, "d")
+    await fsMkdir(d)
+    await writeFile(join(d, "f"), "x")
+
+    const first = await ops.copy([d], root, false)
+    expect(first).toEqual([join(root, "d_")])
+    expect(await readFile(join(root, "d_", "f"), "utf8")).toBe("x")
+    expect(await readdir(d)).toEqual(["f"])
+
+    const second = await ops.copy([d], root, false)
+    expect(second).toEqual([join(root, "d_0")])
+    expect(await readFile(join(root, "d_0", "f"), "utf8")).toBe("x")
+    expect(await readdir(d)).toEqual(["f"])
+  })
+
+  test("moving a directory into its own parent without overwrite is a no-op", async () => {
+    const root = await temp()
+    const d = join(root, "d")
+    await fsMkdir(d)
+    await writeFile(join(d, "f"), "x")
+
+    const result = await ops.move([d], root, false)
+    expect(result).toEqual([d])
+    expect(await readFile(join(d, "f"), "utf8")).toBe("x")
+    expect(await readdir(root)).toEqual(["d"])
+  })
+
+  test("overwriting a directory onto its own path is an error", async () => {
+    const root = await temp()
+    const d = join(root, "d")
+    await fsMkdir(d)
+    await writeFile(join(d, "f"), "x")
+
+    await expect(ops.copy([d], root, true)).rejects.toThrow(`"d" is already here`)
+    await expect(ops.move([d], root, true)).rejects.toThrow(`"d" is already here`)
+    expect(await readdir(d)).toEqual(["f"])
+    expect(await readdir(root)).toEqual(["d"])
+  })
+
+  test("refuses to copy or move a directory into a directory inside it", async () => {
     const root = await temp()
     const self = join(root, "self")
     await fsMkdir(join(self, "inner"), { recursive: true })
 
-    await expect(ops.copy([self], root, false)).rejects.toThrow(`Cannot copy "self" into itself`)
     await expect(ops.copy([self], join(self, "inner"), false)).rejects.toThrow(`Cannot copy "self" into itself`)
+    await expect(ops.move([self], join(self, "inner"), false)).rejects.toThrow(`Cannot move "self" into itself`)
+    expect(await readdir(self)).toEqual(["inner"])
+    expect(await readdir(join(self, "inner"))).toEqual([])
   })
 
-  test("refuses to move a directory into itself", async () => {
+  test("refuses a symlinked destination that lies inside the source", async () => {
     const root = await temp()
     const self = join(root, "self")
-    await fsMkdir(self)
-    await expect(ops.move([self], root, false)).rejects.toThrow(`Cannot move "self" into itself`)
+    await fsMkdir(join(self, "inner"), { recursive: true })
+    const inside = join(root, "inside")
+    const itself = join(root, "itself")
+    await symlink(join(self, "inner"), inside)
+    await symlink(self, itself)
+
+    await expect(ops.copy([self], inside, false)).rejects.toThrow(`Cannot copy "self" into itself`)
+    await expect(ops.move([self], inside, false)).rejects.toThrow(`Cannot move "self" into itself`)
+    await expect(ops.copy([self], itself, false)).rejects.toThrow(`Cannot copy "self" into itself`)
+    await expect(ops.move([self], itself, false)).rejects.toThrow(`Cannot move "self" into itself`)
+    expect(await readdir(self)).toEqual(["inner"])
+    expect(await readdir(join(self, "inner"))).toEqual([])
   })
 
   test("overwrite onto the source itself is an error", async () => {

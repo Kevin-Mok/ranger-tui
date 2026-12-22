@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, writeFile, rm, rename as fsRename, mkdir as fsMkdir, stat } from "node:fs/promises"
+import { lstat, readdir, readFile, realpath, writeFile, rm, rename as fsRename, mkdir as fsMkdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import type { Bookmarks, Entry, FileOps, Settings } from "./types.ts"
@@ -130,6 +130,21 @@ function isInside(parent: string, child: string): boolean {
   return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep)
 }
 
+// Compare real paths on both sides so a symlinked destination that resolves
+// inside the source is still caught. An unresolvable destination cannot be
+// inside an existing source; the tool reports it.
+async function destinationIsInside(source: string, destination: string): Promise<boolean> {
+  let sourceReal: string
+  let destinationReal: string
+  try {
+    sourceReal = await realpath(source)
+    destinationReal = await realpath(destination)
+  } catch {
+    return false
+  }
+  return isInside(sourceReal, destinationReal)
+}
+
 async function freeTarget(dir: string, name: string): Promise<string> {
   const first = join(dir, `${name}_`)
   if (!(await exists(first))) return first
@@ -158,12 +173,12 @@ async function transfer(
     } catch {
       // Let the tool report a missing or unreadable source.
     }
-    if (sourceIsDir && (isInside(sourcePath, destDir) || isInside(sourcePath, direct))) {
+    if (sourceIsDir && (await destinationIsInside(sourcePath, destDir))) {
       throw new Error(`Cannot ${operation} "${name}" into itself`)
     }
 
     let target = direct
-    if (overwrite && direct === sourcePath && !sourceIsDir) {
+    if (overwrite && direct === sourcePath) {
       throw new Error(`"${name}" is already here`)
     }
     if (await exists(direct)) {
