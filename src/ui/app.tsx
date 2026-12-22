@@ -161,11 +161,15 @@ export function App(props: AppProps): ReactNode {
     if (!helpOpen) setHelpOffset(0)
   }, [helpOpen])
 
+  // Text the user typed. The input already shows it, with the cursor where they left it.
+  const typed = useRef<string | undefined>(undefined)
   const consoleText = mode.kind === "console" ? mode.text : ""
   const cursor = mode.kind === "console" ? mode.cursor : 0
   useEffect(() => {
     const field = input.current
     if (!field) return
+    if (typed.current === consoleText) return
+    typed.current = undefined
     if (field.value !== consoleText) field.value = consoleText
     field.cursorOffset = cursor
   }, [consoleText, cursor])
@@ -186,8 +190,9 @@ export function App(props: AppProps): ReactNode {
   const list = visible(state, props.arrange)
   const selected = current(state, props.arrange)
   const parentDir = parentOf(cwd)
-  const parentEntries = visible(state, props.arrange, parentDir)
-  const parentCursor = state.cursor.get(parentDir)
+  const parentEntries = parentDir === cwd ? [] : visible(state, props.arrange, parentDir)
+  const emptyText = (dir: string) => state.dirs.has(dir) || view.message !== "" ? "Nothing here" : "Loading..."
+  const parentCursor = cwd
   const markedCount = state.marked.size
   const bufferCount = state.buffer.paths.length
   const cut = state.buffer.op === "cut" && bufferCount > 0 ? new Set(state.buffer.paths) : undefined
@@ -221,9 +226,13 @@ export function App(props: AppProps): ReactNode {
             value={mode.text}
             focused
             flexGrow={1}
-            onInput={(text) => controller.input(text)}
+            onInput={(text) => {
+              typed.current = text
+              controller.input(text)
+            }}
             onSubmit={(text) => controller.submit(text)}
           />
+          <text fg={theme.dim}>  enter run  esc close</text>
         </box>
       )
     }
@@ -307,8 +316,7 @@ export function App(props: AppProps): ReactNode {
               cut={cut}
               rows={bodyRows}
               columns={widths[0]!}
-              showSize
-              empty="Nothing here"
+              empty={parentDir === cwd ? "" : emptyText(parentDir)}
               onSelect={(entry) => controller.goto(entry.isDir ? entry.path : parentDir, entry.path)}
             />
           ) : null}
@@ -320,7 +328,7 @@ export function App(props: AppProps): ReactNode {
             rows={bodyRows}
             columns={currentColumns}
             showSize
-            empty="Nothing here"
+            empty={emptyText(cwd)}
             onSelect={(entry) => controller.click(entry.path)}
             onScroll={(rows) => controller.scroll(rows)}
           />

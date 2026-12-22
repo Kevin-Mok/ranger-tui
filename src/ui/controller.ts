@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
-import { existsSync } from "node:fs"
+import { lstatSync } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
 import * as state from "../state.ts"
 import type { Arrange, State } from "../state.ts"
@@ -187,6 +187,7 @@ export class Controller {
 
   /** Mouse: select a row, or open it when it is already the current one. */
   click(path: string): void {
+    this.message = ""
     const entry = state.current(this.state, this.arrange)
     if (entry?.path === path) {
       const failed = (error: unknown): void => {
@@ -374,6 +375,8 @@ export class Controller {
       this.notify()
       return
     }
+    this.message = ""
+    this.notify()
     let command: Command
     try {
       command = this.parseLine(result.line)
@@ -692,7 +695,8 @@ export class Controller {
     const collisions: string[] = []
     for (const path of paths) {
       const target = join(this.cwd(), basename(path))
-      if (existsSync(target)) collisions.push(target)
+      // lstat, so a broken link counts as something to replace.
+      if (lstatSync(target, { throwIfNoEntry: false })) collisions.push(target)
     }
     if (collisions.length === 0) {
       await this.paste(true, this.cwd(), paths)
@@ -774,7 +778,7 @@ export class Controller {
       this.state = { ...this.state, buffer: { op: this.state.buffer.op, paths: [] } }
     }
     const dirs = new Set<string>([this.cwd()])
-    for (const path of sources) dirs.add(parentOf(path))
+    for (const path of [...sources, ...results]) dirs.add(parentOf(path))
     await Promise.all([...dirs].map((dir) => this.load(dir)))
     if (results.length > 0) {
       this.state = state.select(this.state, results[0]!)

@@ -323,6 +323,8 @@ export function parseCommand(line: string): Command {
     case "eval": {
       const open = rest.includes("open_console('rename '") || rest.includes('open_console("rename ')
       if (!open) return unsupported(line)
+      // cw: ranger opens an empty rename here, without the current name.
+      if (/open_console\((["'])rename \1\)/.test(rest)) return { type: "console", text: "rename " }
       return { type: "rename-prompt", at: rest.includes("position=7") ? "start" : "end" }
     }
     case "touch":
@@ -370,6 +372,8 @@ export function parseCommand(line: string): Command {
       return rest === "" ? unsupported(line) : { type: "reload-config" }
     case "reset":
       return noArguments(rest, line) ?? { type: "reset" }
+    case "change_mode":
+      return rest === "normal" ? { type: "abort" } : unsupported(line)
     case "abort":
       return noArguments(rest, line) ?? { type: "abort" }
     case "help":

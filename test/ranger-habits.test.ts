@@ -38,3 +38,12 @@ test("--check-config names the keys whose command is not supported", () => {
 test("bookmarks are shared with ranger by default", () => {
   expect(run(["--help"])).toContain("(default: ~/.local/share/ranger)")
 })
+
+test("cw opens an empty rename, as ranger does", () => {
+  const line = 'eval fm.execute_console("bulkrename") if fm.thisdir.marked_items else fm.open_console("rename ")'
+  expect(parseCommand(line)).toEqual({ type: "console", text: "rename " })
+})
+
+test("esc is quiet: change_mode normal only aborts", () => {
+  expect(parseCommand("change_mode normal")).toEqual({ type: "abort" })
+})

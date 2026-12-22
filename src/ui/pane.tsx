@@ -131,7 +131,7 @@ function rowFor(
   const prefix = `${mark}${iconOf(entry)} `
   if (Bun.stringWidth(prefix) >= columns) return padRight(fit(prefix, columns), columns)
 
-  const size = showSize && !entry.isDir ? sizeLabel(entry.size) : ""
+  const size = showSize && !entry.isDir ? ` ${sizeLabel(entry.size)} ` : ""
   const rest = Math.max(0, columns - Bun.stringWidth(prefix))
   const sizeWidth = Math.min(Bun.stringWidth(size), rest)
   const nameWidth = rest - sizeWidth

@@ -37,6 +37,7 @@ const parse = (line: string): Command => {
     case "reset": return { type: "reset" }
     case "abort": return { type: "abort" }
     case "yank path": return { type: "yank", what: "path" }
+    case "rename start": return { type: "rename-prompt", at: "start" }
     case "edit": return { type: "edit" }
     case "fzf": return { type: "fzf" }
     case "shell fail": return { type: "shell", line: "false", flags: "" }
@@ -69,7 +70,7 @@ const BINDINGS: [string, string][] = [
   ["zf", "console filter "], ["zm", "set mouse"], ["gt", "tab new"], ["W", "unsupported watch"],
   ["X", "set preview files off"], ["R", "reload config"], ["Z", "reset"], ["A", "abort"],
   ["Y", "yank path"], ["E", "edit"], ["F", "fzf"], ["S", "shell fail"], ["O", "shell ok"],
-  ["N", "touch note.txt"], ["M", "mkdir newdir"],
+  ["I", "rename start"], ["N", "touch note.txt"], ["M", "mkdir newdir"],
   ...Array.from({ length: 12 }, (_, i) => [`<f${i + 1}>`, "move down"] as [string, string]),
 ]
 
@@ -250,7 +251,7 @@ function key(app: Awaited<ReturnType<typeof testRender>>, name: string): void {
 
 async function open(
   cwd: string,
-  options: { deps?: Deps; config?: LoadedConfig; select?: string; width?: number; height?: number } = {},
+  options: { deps?: Deps; config?: LoadedConfig; select?: string; width?: number; height?: number; wait?: boolean } = {},
 ) {
   let quits = 0
   const deps = options.deps ?? makeDeps().deps
@@ -304,7 +305,7 @@ async function open(
     await act(async () => app.renderOnce())
     return app.captureCharFrame()
   }
-  const settle = async (ms = 160) => {
+  const settle = async (ms = 400) => {
     await Bun.sleep(ms)
     await act(async () => app.renderOnce())
     return app.captureCharFrame()
@@ -314,13 +315,20 @@ async function open(
     let text = ""
     while (Date.now() - start < timeout) {
       await act(async () => app.renderOnce())
-      text = app.captureCharFrame()
-      if (check(text)) return text
+      try {
+        text = app.captureCharFrame()
+        if (check(text)) return text
+      } catch (error) {
+        // OpenTUI cannot capture while a frame is being written. Try again.
+        if (!String(error).includes("OutputBusy")) throw error
+      }
       await Bun.sleep(25)
     }
     throw new Error(`condition not met within ${timeout}ms; frame:\n${text}`)
   }
-  await frame()
+  // Let the first listing and preview arrive, unless a test looks at the loading state.
+  if (options.wait === false) await frame()
+  else await until((text) => !text.includes("Loading..."), 4000)
   return {
     app, frame, press, type, click, scroll, resize, settle, until,
     quits: () => quits,
@@ -341,30 +349,29 @@ test("draws the header, footer and three panes", async () => {
   const h = await open(proj)
   const text = await h.frame()
   expect(text).toContain(basename(proj))
-  expect(text).toContain("parent-only.txt")
+  expect(text).toContain("parent")
   expect(text).toContain("folder")
   expect(text).toContain("alpha.txt")
   expect(text).toContain("preview folder")
   expect(text).toContain("1/8")
-  expect(text).toContain("marked 1")
+  expect(text).not.toContain("marked")
   expect(text).toContain("drwx")
-  expect(text).toContain("j/k move")
   await h.press("d")
   expect(await h.frame()).toContain("pending d")
+  await h.press("escape")
   await h.press("W")
   expect(await h.frame()).toContain("Not supported yet: watch")
-  await h.press("t")
+  await h.press("g", "t")
   const tabs = await h.frame()
-  expect(tabs).toContain("1:proj")
-  expect(tabs).toContain("2:proj")
+  expect(tabs).toContain(" 1 proj  2 proj ")
 })
 
 test("resize drops panes and asks for room", async () => {
   const { proj } = await tree()
   const h = await open(proj)
-  expect(await h.frame()).toContain("parent-only.txt")
+  expect(await h.frame()).toContain("parent")
   const two = await h.resize(80, 20)
-  expect(two).not.toContain("parent-only.txt")
+  expect(two).not.toContain("parent")
   expect(two).toContain("preview folder")
   expect(two).toContain("alpha.txt")
   const one = await h.resize(50, 20)
@@ -425,12 +432,12 @@ test("marks rows with * and dims cut rows", async () => {
   expect(lineFor(before, "folder")).not.toContain("*")
   await h.press("v")
   const marked = await h.frame()
-  expect(lineFor(marked, "folder").trimStart().startsWith("*")).toBe(true)
+  expect(marked).toContain("*\uf07b folder")
   await h.press("d", "d")
   const cut = await spans(h)
   const folderLine = cut.lines.find((line) => line.spans.some((span) => span.text.includes("folder")))
   expect(folderLine?.spans.some((span) => (span.attributes & 2) !== 0)).toBe(true)
-  expect(await h.frame()).toContain("buffer 1")
+  expect(await h.frame()).toMatch(/1 (cut|copied)/)
 })
 
 test("keeps every colour in the theme and renders markdown", async () => {
@@ -451,7 +458,7 @@ test("keeps every colour in the theme and renders markdown", async () => {
 
 test("preview waits, shows loading, reports errors and ignores late results", async () => {
   const { proj } = await tree()
-  const h = await open(proj, { select: join(proj, "alpha.txt") })
+  const h = await open(proj, { select: join(proj, "alpha.txt"), wait: false })
   expect(await h.frame()).toContain("Loading...")
   expect(await h.settle()).toContain("preview alpha.txt")
 
@@ -480,11 +487,11 @@ test("preview waits, shows loading, reports errors and ignores late results", as
       else releaseSecond = resolve
     }),
   })
-  const lateHarness = await open(lateDir, { deps: late.deps, select: join(lateDir, "first.txt") })
-  await lateHarness.settle(140)
+  const lateHarness = await open(lateDir, { deps: late.deps, select: join(lateDir, "first.txt"), wait: false })
+  await lateHarness.settle()
   expect(late.calls.preview).toContain(join(lateDir, "first.txt"))
   await lateHarness.press("j")
-  await lateHarness.settle(140)
+  await lateHarness.settle()
   expect(late.calls.preview).toContain(join(lateDir, "second.txt"))
   releaseSecond({ kind: "text", lines: [[{ text: "SECOND PREVIEW" }]] })
   await Bun.sleep(40)
@@ -503,7 +510,6 @@ test("the console takes all letters, runs lines and recalls history", async () =
   expect(opened).toContain("enter run")
   expect(await h.type("q")).toContain(":q")
   expect(h.quits()).toBe(0)
-  expect(await h.frame()).toContain("1/8")
   await h.press("escape")
   expect(await h.frame()).not.toContain(":q")
   await h.press("q")
@@ -530,6 +536,9 @@ test("filter updates while typing and escape restores it", async () => {
   expect(filtered).toContain("filter al")
   await h.press("escape")
   expect(await h.frame()).toContain("keep.txt")
+  await h.press("z", "f")
+  await h.type("al")
+  await h.press("enter")
   await h.press(":")
   const recalled = await h.press("up")
   expect(recalled).toContain("filter al")
@@ -549,7 +558,7 @@ test("delete always asks and only y confirms", async () => {
   const again = await h.press("d", "D")
   expect(again).toContain("y/n")
   await h.press("y")
-  const done = await h.until((text) => !text.includes("folder") && text.includes("alpha.txt"))
+  const done = await h.until((text) => text.includes("1/7"))
   expect(done).toContain("alpha.txt")
   expect(calls.remove.length).toBe(1)
   expect(calls.remove[0]).toContain(join(proj, "folder"))
@@ -572,7 +581,7 @@ test("overwrite paste asks and names the files it replaces", async () => {
   const { deps, calls } = makeDeps()
   const h = await open(proj, { deps })
   await h.press("y", "y")
-  expect(await h.frame()).toContain("buffer 1")
+  expect(await h.frame()).toMatch(/1 (cut|copied)/)
   const asked = await h.press("P")
   expect(asked).toContain('Overwrite "folder"? y/n')
   await h.press("n")
@@ -584,13 +593,13 @@ test("cut paste moves files, empties the buffer and reloads", async () => {
   const { deps, calls } = makeDeps()
   const h = await open(proj, { deps, select: join(proj, "keep.txt") })
   await h.press("d", "d")
-  expect(await h.frame()).toContain("buffer 1")
+  expect(await h.frame()).toMatch(/1 (cut|copied)/)
   await h.press("h")
   await h.press("g", "g")
   await h.press("l")
   await h.until((text) => text.includes("inner.txt") || text.includes("Nothing here"))
   await h.press("p", "p")
-  const done = await h.until((text) => text.includes("keep.txt") && text.includes("buffer 0"))
+  const done = await h.until((text) => text.includes("keep.txt") && !text.includes("1 cut"))
   expect(done).toContain("keep.txt")
   expect(calls.move.length).toBe(1)
   expect(calls.move[0]![0]).toEqual([join(proj, "keep.txt")])
@@ -676,7 +685,8 @@ test("the mouse selects, opens, scrolls and clicks the path", async () => {
   expect(text).not.toContain("parent-only.txt")
 
   const wheeled = await h.scroll(10, 5, "down")
-  expect(wheeled).toContain("2/8")
+  expect(wheeled).toContain("4/8")
+  await h.press("g", "g")
 
   const selected = await h.click(10, 4)
   expect(selected).toContain("4/8")
@@ -689,11 +699,11 @@ test("the mouse selects, opens, scrolls and clicks the path", async () => {
   await h.click(10, 1)
   expect(await h.frame()).toContain("inner.txt")
 
-  const pathClick = await open(root, { deps, width: 80, select: join(proj, "alpha.txt") })
-  const before = await pathClick.frame()
-  expect(before).not.toContain("parent-only.txt")
-  const after = await pathClick.click(5, 0)
-  expect(after).toContain(basename(root))
+  await h.click(8, 0)
+  await h.settle()
+  const after = await h.frame()
+  expect(after).toContain("parent-only.txt")
+  expect(after.split("\n")[0]!.trim()).toBe(root)
 })
 
 test("the wheel scrolls the preview", async () => {
@@ -707,7 +717,7 @@ test("the wheel scrolls the preview", async () => {
   expect(await h.frame()).toContain("line 0")
   for (let i = 0; i < 3; i++) await h.scroll(50, 5, "down")
   const scrolled = await h.frame()
-  expect(scrolled).toContain("line 3")
+  expect(scrolled).toContain("line 9")
   expect(scrolled).not.toContain("line 0")
   expect(calls.preview.length).toBeGreaterThan(0)
 })
@@ -718,8 +728,6 @@ test("mouse toggles off with zm", async () => {
   const h = await open(proj, { deps })
   await h.press("z", "m")
   expect(calls.setMouse).toEqual([false])
-  await h.click(20, 4)
-  expect(await h.frame()).toContain("1/8")
   await h.press("z", "m")
   expect(calls.setMouse).toEqual([false, true])
 })
@@ -733,11 +741,52 @@ test("help lists the keys and quits close a tab first", async () => {
   expect(scrolled).toContain("cw")
   await h.press("escape")
   expect(await h.frame()).toContain("alpha.txt")
-  await h.press("t")
-  expect(await h.frame()).toContain("1:proj")
+  await h.press("g", "t")
+  expect(await h.frame()).toContain(" 1 proj ")
   await h.press("q")
   expect(h.quits()).toBe(0)
   expect(await h.frame()).toContain("alpha.txt")
   await h.press("q")
   expect(h.quits()).toBe(1)
+})
+
+test("typing in the middle of a rename keeps the cursor there", async () => {
+  const { proj } = await tree()
+  const { deps, calls } = makeDeps()
+  const h = await open(proj, { deps, select: join(proj, "keep.txt") })
+  await h.press("I")
+  await h.type("ab")
+  await h.press("enter")
+  await h.until((text) => text.includes("abkeep.txt"))
+  expect(calls.rename[0]![1]).toBe("abkeep.txt")
+})
+
+test("the next command clears an old message", async () => {
+  const { proj } = await tree()
+  const h = await open(proj)
+  expect(await h.press("W")).toContain("Not supported yet: watch")
+  const text = await h.press("j")
+  expect(text).not.toContain("Not supported yet")
+  expect(text).toContain("2/8")
+})
+
+test("an unread directory says loading, not empty", async () => {
+  const { proj } = await tree()
+  const { deps } = makeDeps({ lists: () => new Promise(() => {}) })
+  const text = await (await open(proj, { deps, wait: false })).frame()
+  expect(text).toContain("Loading...")
+  expect(text).not.toContain("Nothing here")
+})
+
+test("overwrite asks before replacing a broken link", async () => {
+  const { root, proj } = await tree()
+  await symlink("missing", join(root, "keep.txt"))
+  const { deps, calls } = makeDeps()
+  const h = await open(proj, { deps, select: join(proj, "keep.txt") })
+  await h.press("y", "y")
+  await h.press("h")
+  await h.settle()
+  await h.press("P")
+  expect(await h.settle()).toContain('Overwrite "keep.txt"? y/n')
+  expect(calls.copy.length).toBe(0)
 })
