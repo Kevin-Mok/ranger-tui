@@ -2,6 +2,7 @@
 import { stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import { parseCommand } from "./command.ts"
 import { loadConfig } from "./config.ts"
 import { arrange, listDir } from "./files.ts"
 import type { LoadedConfig } from "./types.ts"
@@ -10,7 +11,7 @@ const HELP = `Usage: ranger-tui [PATH] [options]
   PATH               directory to open, or a file to open selected in its directory
   --selectfile PATH  select this file inside PATH
   --confdir DIR      ranger config directory (default: ~/.config/ranger)
-  --datadir DIR      ranger-tui data directory (default: ~/.local/share/ranger-tui)
+  --datadir DIR      directory of the bookmarks file (default: ~/.local/share/ranger)
   --plain            print one name per line
   --json             print the entries as JSON
   --check-config     print key totals, unreachable keys and unsupported bindings
@@ -35,7 +36,7 @@ function fail(message: string): never {
 function parseArguments(args: string[]): Options {
   const options: Options = {
     confdir: join(homedir(), ".config/ranger"),
-    datadir: join(homedir(), ".local/share/ranger-tui"),
+    datadir: join(homedir(), ".local/share/ranger"),
     plain: false,
     json: false,
     check: false,
@@ -84,7 +85,7 @@ async function startDirectory(options: Options): Promise<{ cwd: string; select?:
   }
   if (options.select !== undefined) {
     await checkSelect(options.select)
-    return { cwd: process.cwd(), select: options.select }
+    return { cwd: dirname(options.select), select: options.select }
   }
   return { cwd: process.cwd() }
 }
@@ -100,17 +101,21 @@ async function checkSelect(path: string): Promise<void> {
 function report(config: LoadedConfig, json: boolean): void {
   const reachable = config.keys.list()
   const unreachable = config.keys.unreachable()
+  const unsupported = [
+    ...config.unsupported,
+    ...reachable.filter(({ line }) => parseCommand(line).type === "unsupported"),
+  ]
   const total = reachable.length + unreachable.length
   if (json) {
-    console.log(JSON.stringify({ total, reachable: reachable.length, unreachable, unsupported: config.unsupported }))
+    console.log(JSON.stringify({ total, reachable: reachable.length, unreachable, unsupported }))
     return
   }
   console.log(`keys: ${total}`)
   console.log(`reachable: ${reachable.length}`)
   console.log(`unreachable: ${unreachable.length}`)
   for (const key of unreachable) console.log(`  ${key}`)
-  console.log(`unsupported: ${config.unsupported.length}`)
-  for (const item of config.unsupported) console.log(`  ${item.line}`)
+  console.log(`unsupported: ${unsupported.length}`)
+  for (const item of unsupported) console.log(`  ${item.key ? `${item.key}  ` : ""}${item.line}`)
 }
 
 const options = parseArguments(process.argv.slice(2))

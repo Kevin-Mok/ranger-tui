@@ -205,8 +205,8 @@ function parseOpenWith(rest: string, line: string): Command {
   const app = unquote(words[0]!)
   let flags = ""
   if (words.length === 2) {
-    if (!/^-[fpsw]+$/.test(words[1]!)) return unsupported(line)
-    flags = words[1]!.slice(1)
+    if (!/^-?[fpsw]+$/.test(words[1]!)) return unsupported(line)
+    flags = words[1]!.replace("-", "")
   }
   return { type: "open-with", app, flags }
 }
@@ -344,7 +344,7 @@ export function parseCommand(line: string): Command {
     case "search_next":
       return parseSearchNext(rest, line)
     case "filter":
-      return rest === "" ? unsupported(line) : { type: "filter", pattern: rest }
+      return { type: "filter", pattern: rest }
     case "scout":
       return parseScout(rest, line)
     case "enter_bookmark":

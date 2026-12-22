@@ -15,7 +15,7 @@ function has(flags: string, letter: string): boolean {
 }
 
 function detached(argv: string[], cwd: string): void {
-  const child = Bun.spawn({ cmd: argv, cwd, stdin: "ignore", stdout: "ignore", stderr: "ignore" })
+  const child = Bun.spawn({ cmd: ["setsid", "-f", ...argv], cwd, stdin: "ignore", stdout: "ignore", stderr: "ignore" })
   child.unref()
 }
 
@@ -51,7 +51,7 @@ export async function runTui(opts: { cwd: string; select?: string; confdir: stri
       return suspended(renderer, async () => {
         const pager = process.env.PAGER || "less -R"
         const argv = has(shellFlags, "p")
-          ? ["/bin/sh", "-c", `${line} | ${pager}`]
+          ? ["/bin/sh", "-c", `(${line}\n) | ${pager}`]
           : ["/bin/sh", "-c", line]
         const stdio = has(shellFlags, "s") ? "ignore" : "inherit"
         const child = Bun.spawn({ cmd: argv, cwd, stdio: ["inherit", stdio, stdio] })

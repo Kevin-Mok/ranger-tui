@@ -370,7 +370,7 @@ describe("cli", () => {
     expect(code).toBe(0)
     expect(out).toContain("keys: 24")
     expect(out).toContain("unreachable: 1")
-    expect(out).toContain("unsupported: 1")
+    expect(out).toContain("unsupported: 2")
     expect(out).toContain("eval")
   })
 
@@ -383,7 +383,7 @@ describe("cli", () => {
     expect(report.total).toBe(24)
     expect(report.reachable).toBe(23)
     expect(report.unreachable).toEqual(["f"])
-    expect(report.unsupported.length).toBe(1)
+    expect(report.unsupported.length).toBe(2)
     expect(report.unsupported[0]!.line).toContain("eval")
   })
 
