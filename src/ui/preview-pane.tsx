@@ -105,7 +105,7 @@ export function PreviewPane(props: PreviewPaneProps): ReactNode {
   const scroll = (event: TuiMouseEvent) => {
     if (preview.kind !== "text") return
     const direction = event.scroll?.direction
-    if (direction === undefined) return
+    if (direction !== "up" && direction !== "down") return
     const step = direction === "down" ? 3 : -3
     setOffset((value) => Math.min(maxOffset, Math.max(0, value + step)))
   }

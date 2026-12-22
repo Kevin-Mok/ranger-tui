@@ -129,7 +129,7 @@ function rowFor(
   const mark = marked ? "*" : " "
   if (columns <= 0) return ""
   const prefix = `${mark}${iconOf(entry)} `
-  if (Bun.stringWidth(prefix) >= columns) return fit(prefix, columns)
+  if (Bun.stringWidth(prefix) >= columns) return padRight(fit(prefix, columns), columns)
 
   const size = showSize && !entry.isDir ? sizeLabel(entry.size) : ""
   const rest = Math.max(0, columns - Bun.stringWidth(prefix))
@@ -161,13 +161,13 @@ export function Pane(props: PaneProps): ReactNode {
 
   const scroll = (event: TuiMouseEvent) => {
     const direction = event.scroll?.direction
-    if (direction === undefined) return
+    if (direction !== "up" && direction !== "down") return
     onScroll?.(direction === "down" ? 3 : -3)
   }
 
   const lines: ReactNode[] = []
   if (entries.length === 0 && empty !== "") {
-    lines.push(<text key="empty" fg={theme.dim}>{fit(empty, columns)}</text>)
+    lines.push(<text key="empty" fg={theme.dim}>{padRight(fit(empty, columns), columns)}</text>)
   }
   for (const [at, entry] of shown.entries()) {
     const selected = start + at === index

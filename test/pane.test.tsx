@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { formatSize, Pane, safeName } from "../src/ui/pane.tsx"
 import { PreviewPane } from "../src/ui/preview-pane.tsx"
 import { DEFAULTS } from "../src/config.ts"
+import { makeTheme } from "../src/theme.ts"
 import type { Arrange } from "../src/state.ts"
 import type { Entry, Settings, Span } from "../src/types.ts"
 
@@ -60,8 +61,8 @@ async function render(node: ReactNode, width: number, height: number) {
     await act(async () => app.renderOnce())
     return app.captureSpans()
   }
-  const click = async (x: number, y: number) => {
-    await act(async () => app.mockMouse.click(x, y))
+  const click = async (x: number, y: number, button?: 0 | 2) => {
+    await act(async () => app.mockMouse.click(x, y, button))
     await act(async () => app.renderOnce())
     return app.captureCharFrame()
   }
@@ -189,6 +190,9 @@ test("Pane inverts the cursor row, dims cut rows and bolds directories", async (
   const cutRow = frame.lines.find((line) => line.spans.some((span) => span.text.includes("cut.txt")))
   expect(dirRow?.spans.every((span) => (span.attributes & 32) !== 0)).toBe(true)
   expect(dirRow?.spans.every((span) => (span.attributes & 1) !== 0)).toBe(true)
+  const palette = makeTheme()
+  expect(dirRow?.spans[0]!.fg).toEqual(palette.accent)
+  expect(markedRow?.spans[0]!.fg).toEqual(palette.fg)
   expect(markedRow?.spans[0]!.text.startsWith("*")).toBe(true)
   expect(markedRow?.spans.some((span) => (span.attributes & 2) !== 0)).toBe(false)
   expect(cutRow?.spans.some((span) => (span.attributes & 2) !== 0)).toBe(true)
@@ -207,6 +211,19 @@ test("Pane shows the empty text and selects a clicked row", async () => {
   )
   await h.click(5, 2)
   expect(selected).toEqual(["/pane/file02.txt"])
+})
+
+test("Pane selects only on the left mouse button", async () => {
+  const selected: string[] = []
+  const h = await render(
+    <Pane entries={files(3)} rows={3} columns={24} onSelect={(item) => selected.push(item.path)} />,
+    24,
+    3,
+  )
+  await h.click(5, 1, 2)
+  expect(selected).toEqual([])
+  await h.click(5, 1, 0)
+  expect(selected).toEqual(["/pane/file01.txt"])
 })
 
 test("Pane sends the wheel to onScroll three rows at a time", async () => {
@@ -319,7 +336,7 @@ test("PreviewPane shows only visible text lines and its wheel scrolls them", asy
 test("PreviewPane clips text to columns and keeps span styles", async () => {
   const lines: Span[][] = [
     [{ text: "A".repeat(50) }],
-    [{ text: "coloured", fg: 1, bold: true }],
+    [{ text: "coloured", fg: 1, bg: [1, 2, 3], bold: true }],
   ]
   const h = await render(
     <PreviewPane path="/pane/a.txt" loading={false} preview={{ kind: "text", lines }} settings={settings} arrange={passArrange} rows={2} columns={10} />,
@@ -332,6 +349,7 @@ test("PreviewPane clips text to columns and keeps span styles", async () => {
   const styled = frame.lines[1]!.spans[0]!
   expect((styled.attributes & 1) !== 0).toBe(true)
   expect(styled.fg).toEqual(RGBA.fromIndex(1))
+  expect(styled.bg).toEqual(RGBA.fromInts(1, 2, 3))
 })
 
 test("PreviewPane returns text to the top when the path changes", async () => {
@@ -388,6 +406,14 @@ test("PreviewPane reports an image it cannot show", async () => {
     text = await h.settle(40)
   }
   expect(text).toContain("Cannot show this image")
+})
+
+test("Pane and PreviewPane take every colour from the theme", async () => {
+  for (const source of ["src/ui/pane.tsx", "src/ui/preview-pane.tsx"]) {
+    const text = await Bun.file(source).text()
+    expect(text).not.toMatch(/#[0-9a-fA-F]{3,8}/)
+    expect(text).toContain("makeTheme")
+  }
 })
 
 
