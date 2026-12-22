@@ -283,7 +283,7 @@ export function initial(cwd: string, settings: Settings, select?: string): State
 export function visible(s: State, arrange: Arrange, dir?: string): Entry[]
 export function current(s: State, arrange: Arrange): Entry | undefined
 export function targets(s: State, arrange: Arrange): string[]   // marked in cwd, else current
-export function loaded(s: State, dir: string, entries: Entry[]): State
+export function loaded(s: State, dir: string, entries: Entry[], arrange: Arrange): State
 export function select(s: State, path: string): State
 export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: number; count?: number }): State
 ```
@@ -298,7 +298,7 @@ export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: numbe
   3. `cd` pushes history and drops forward entries. `history` moves within it. Changing directory
      clears `filter` but keeps `marked` and `buffer`.
   4. Closing the last tab returns the same state object. `tab-open n` switches to tab n, or appends a
-     tab at the current directory when n is larger than the tab count. `tab-move` wraps.
+     tab at the current directory when n is larger than the tab count. `tab-move` switches the active tab and wraps; it never reorders tabs.
   5. `mark` with `all: false` and `"toggle"` also moves down one row. `loaded` drops marks for files
      that no longer exist in that directory.
   6. `buffer` uses `targets`; `set` replaces, and changing `op` also replaces. `uncut` empties it.
@@ -397,6 +397,9 @@ export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: numbe
 - **Contract (`src/ui/app.tsx`):** `App(props: { deps: Deps; config: LoadedConfig; cwd: string;
   select?: string; arrange: Arrange; parse: (line: string) => Command;
   expand: typeof import("../command.ts").expand; onQuit: () => void })`.
+- **State:** use `src/state.ts` for everything it covers. `current` and `targets` already skip hidden
+  and filtered files; never read `state.cursor` or `state.marked` to choose files to change. Show the
+  marked count as `targets` counts it.
 - **Rules:**
   1. Header: tabs when there are two or more, then the path in clickable parts. Footer: permissions,
      size, date, `n/total`, marked count, buffer count and pending keys, or the message.
@@ -538,6 +541,13 @@ six prompts; rejected extra scope such as which-key and trash.
 
 ## Progress
 
-- [ ] P  - [ ] S0  - [ ] K0  - [ ] A1  - [ ] B1  - [ ] C1  - [ ] A2  - [ ] B2  - [ ] C2  - [ ] I1
+- [x] P  - [x] S0  - [x] K0  - [x] A1  - [x] B1  - [x] C1  - [ ] A2  - [ ] B2  - [ ] C2  - [ ] I1
 
 Evidence and review notes: added here as each card lands (command, exit code, commit).
+
+- S0: `linux-config` `4bfadfc1`; live script applied; image exits 7. Not yet seen inside ranger.
+- A1: `parity ok: 1282 keys, 257 unreachable`.
+- B1: one retry. Card rule 4 was wrong: pasting a directory beside itself must create `name_`.
+- C1: one retry. Review found marks on hidden files, no cursor in a fresh directory, wrong backward
+  search and tab reordering. All four were reproduced with the real `arrange`, then fixed.
+- After wave 1: 111 tests pass, `tsc` clean.
