@@ -17,7 +17,7 @@ function isCsiFinal(ch: string): boolean {
 
 function isControl(ch: string): boolean {
   const code = ch.charCodeAt(0)
-  return code < 0x20 || code === 0x7f
+  return code < 0x20 || (code >= 0x7f && code <= 0x9f)
 }
 
 function spanOf(text: string, style: Style): Span {

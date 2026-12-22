@@ -133,7 +133,10 @@ async function mainPreview(entry: Entry, settings: Settings, signal: AbortSignal
 
   // Rule 6: Markdown up to 256 KB is rendered by the UI.
   if (extension === "md" && entry.size <= MAX_MARKDOWN_BYTES) {
-    return { kind: "markdown", text: await readFile(entry.path, "utf8") }
+    // parseAnsi drops escape sequences, which the Markdown renderer would otherwise receive.
+    const raw = (await readFile(entry.path, "utf8")).split("\n")
+    const text = raw.map((line) => parseAnsi(line).flat().map((span) => span.text).join("")).join("\n")
+    return { kind: "markdown", text }
   }
 
   // Rule 7: text, detected by the absence of NUL in the first 8 KB.
