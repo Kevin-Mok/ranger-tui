@@ -208,6 +208,7 @@ export interface KeyMapLike { press(token: string): KeyResult; reset(): void; li
      (`~` expands; recursion depth limit 5). Ignore `cmap`, `pmap`, `tmap`, their `copy*` forms,
      `alias`, `default_linemode`, comments and blank lines. Other lines, such as `eval`, go to
      `unsupported` with `key: ""`.
+     A relative `source` path is resolved from `confdir`.
   2. No `rc.conf`: throw `No ranger config at <path>. Create one with: ranger --copy-config=rc`.
   3. `set` keys: `column_ratios`, `show_hidden`, `hidden_filter`, `sort`, `sort_reverse`,
      `sort_directories_first`, `sort_case_insensitive`, `preview_files`, `preview_directories`,
@@ -216,7 +217,7 @@ export interface KeyMapLike { press(token: string): KeyResult; reset(): void; li
   4. Trie: binding through an existing command replaces it with a branch. Binding a command onto a
      branch replaces the whole branch. `copy` deep-copies the source node, and does nothing when the
      source is missing. `unreachable()` returns the raw keys, sorted by code point, whose node is not
-     a command.
+     a command. `list()` returns only reachable keys, once per raw key.
   5. Tokens: a printable character is itself. Special keys are lower case in angle brackets:
      `<space> <cr> <esc> <tab> <s-tab> <backspace> <delete> <insert> <up> <down> <left> <right>
      <home> <end> <pageup> <pagedown> <f1>`-`<f12> <c-x> <a-x>`. `<any>` matches any token except
