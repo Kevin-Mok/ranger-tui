@@ -454,7 +454,7 @@ test("footer shows details, console, confirm and help modes", async () => {
   expect(browse).toContain("1536 B")
   expect(browse).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
   expect(browse).toContain("1/1")
-  expect(browse).toContain("1 marked")
+  expect(browse).not.toContain("marked")
 
   await h.update({
     pending: "d",

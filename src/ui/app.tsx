@@ -3,7 +3,7 @@ import { useKeyboard, useTerminalDimensions } from "@opentui/react"
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { keyToken } from "../config.ts"
-import { current, targets, visible } from "../state.ts"
+import { current, visible } from "../state.ts"
 import { makeTheme } from "../theme.ts"
 import type { Entry } from "../types.ts"
 import { Controller, type ControllerProps } from "./controller.ts"
@@ -188,7 +188,7 @@ export function App(props: AppProps): ReactNode {
   const parentDir = parentOf(cwd)
   const parentEntries = visible(state, props.arrange, parentDir)
   const parentCursor = state.cursor.get(parentDir)
-  const markedCount = targets(state, props.arrange).length
+  const markedCount = state.marked.size
   const bufferCount = state.buffer.paths.length
   const cut = state.buffer.op === "cut" && bufferCount > 0 ? new Set(state.buffer.paths) : undefined
   const position = selected === undefined ? 0 : list.findIndex((entry) => entry.path === selected.path) + 1
