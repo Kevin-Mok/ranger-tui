@@ -60,37 +60,44 @@ export function initial(cwd: string, settings: Settings, select?: string): State
   }
 }
 
+function arrangedIn(s: State, dir: string, entries: Entry[], arrange: Arrange): Entry[] {
+  return arrange([...entries], s.settings, dir === dirOf(s) ? s.filter : "")
+}
+
 export function visible(s: State, arrange: Arrange, dir?: string): Entry[] {
   const target = dir ?? dirOf(s)
-  const entries = [...(s.dirs.get(target) ?? [])]
-  const filter = target === dirOf(s) ? s.filter : ""
-  return arrange(entries, s.settings, filter)
+  return arrangedIn(s, target, s.dirs.get(target) ?? [], arrange)
 }
 
 export function current(s: State, arrange: Arrange): Entry | undefined {
+  const entries = visible(s, arrange)
+  const first = entries[0]
+  if (first === undefined) return undefined
   const path = s.cursor.get(dirOf(s))
-  if (path === undefined) return undefined
-  return visible(s, arrange).find((e) => e.path === path)
+  if (path === undefined) return first
+  return entries.find((e) => e.path === path) ?? first
 }
 
 export function targets(s: State, arrange: Arrange): string[] {
   const dir = dirOf(s)
-  const marked = [...s.marked].filter((p) => parentOf(p) === dir)
+  const shown = new Set(visible(s, arrange).map((e) => e.path))
+  const marked = [...s.marked].filter((p) => parentOf(p) === dir && shown.has(p))
   if (marked.length > 0) return sortedByName(marked)
   const entry = current(s, arrange)
   return entry ? [entry.path] : []
 }
 
-export function loaded(s: State, dir: string, entries: Entry[]): State {
-  const previous = s.dirs.get(dir) ?? []
+export function loaded(s: State, dir: string, entries: Entry[], arrange: Arrange): State {
+  const before = arrangedIn(s, dir, s.dirs.get(dir) ?? [], arrange)
+  const after = arrangedIn(s, dir, entries, arrange)
   const oldPath = s.cursor.get(dir)
   let path: string | undefined
-  if (oldPath !== undefined && entries.some((e) => e.path === oldPath)) {
+  if (oldPath !== undefined && after.some((e) => e.path === oldPath)) {
     path = oldPath
   } else {
-    const oldIndex = oldPath === undefined ? -1 : previous.findIndex((e) => e.path === oldPath)
-    if (oldIndex >= 0) path = entries[Math.min(oldIndex, entries.length - 1)]?.path
-    else path = entries[0]?.path
+    const oldIndex = oldPath === undefined ? -1 : before.findIndex((e) => e.path === oldPath)
+    if (oldIndex >= 0) path = after[Math.min(oldIndex, after.length - 1)]?.path
+    else path = after[0]?.path
   }
 
   const dirs = new Map(s.dirs)
@@ -160,38 +167,38 @@ function markAll(s: State, arrange: Arrange, next: boolean): State {
 }
 
 function toggleMarks(s: State, arrange: Arrange): State {
-  const path = s.cursor.get(dirOf(s))
-  if (path === undefined) return s
+  const entry = current(s, arrange)
+  if (entry === undefined) return s
+  const path = entry.path
   const marked = new Set(s.marked)
   if (marked.has(path)) marked.delete(path)
   else marked.add(path)
   return { ...s, marked }
 }
 
-function seekMatch(s: State, arrange: Arrange, entries: Entry[], start: number, forward: boolean): State | undefined {
+function seekMatch(s: State, entries: Entry[], start: number, forward: boolean): State | undefined {
   const pattern = s.search.toLowerCase()
   if (pattern === "") return undefined
-  const matches = entries.filter((e) => e.name.toLowerCase().includes(pattern))
-  if (matches.length === 0) return undefined
-  const cursorPath = s.cursor.get(dirOf(s))
-
-  if (!forward) {
-    let index = matches.length - 1
-    for (let i = 0; i < matches.length; i++) {
-      const entryIndex = entries.findIndex((e) => e.path === matches[i]!.path)
-      if (entryIndex < start) { index = i; break }
-    }
-    return select(s, matches[index]!.path)
+  const positions: number[] = []
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i]!.name.toLowerCase().includes(pattern)) positions.push(i)
   }
+  if (positions.length === 0) return undefined
 
-  let index = 0
-  for (let i = 0; i < matches.length; i++) {
-    const entryIndex = entries.findIndex((e) => e.path === matches[i]!.path)
-    if (entryIndex >= start) { index = i; break }
+  let index: number
+  if (forward) {
+    index = positions.find((p) => p >= start) ?? positions[0]!
+  } else {
+    const before = positions.filter((p) => p < start)
+    index = before.length > 0 ? Math.max(...before) : Math.max(...positions)
   }
-  const candidate = matches[index]!.path
-  if (cursorPath !== undefined && candidate === cursorPath && matches.length === 1) return s
-  return select(s, candidate)
+  return select(s, entries[index]!.path)
+}
+
+function cursorIndex(s: State, arrange: Arrange, entries: Entry[]): number {
+  const entry = current(s, arrange)
+  if (entry === undefined) return -1
+  return entries.findIndex((e) => e.path === entry.path)
 }
 
 function moveCursor(s: State, c: Extract<Command, { type: "move" }>, arrange: Arrange, page: number, count: number): State {
@@ -211,8 +218,9 @@ function moveCursor(s: State, c: Extract<Command, { type: "move" }>, arrange: Ar
   }
 
   if (entries.length === 0) return s
-  const cursorPath = s.cursor.get(dir)
-  const index = Math.max(0, entries.findIndex((e) => e.path === cursorPath))
+  const entry = current(s, arrange)
+  if (entry === undefined) return s
+  const index = Math.max(0, entries.findIndex((e) => e.path === entry.path))
 
   let next = index
   if (c.to !== undefined) {
@@ -227,8 +235,9 @@ function moveCursor(s: State, c: Extract<Command, { type: "move" }>, arrange: Ar
     next = index + Math.round(dy)
   }
   next = Math.max(0, Math.min(entries.length - 1, next))
-  if (next === index && cursorPath === entries[index]!.path) return s
-  return withCursor(s, dir, entries[next]!.path)
+  const nextPath = entries[next]!.path
+  if (s.cursor.get(dir) === nextPath) return s
+  return withCursor(s, dir, nextPath)
 }
 
 export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: number; count?: number }): State {
@@ -258,20 +267,18 @@ export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: numbe
       if (s.tabs.length === 1) return s
       const tabs = s.tabs.filter((_, i) => i !== s.tab)
       const tab = Math.min(s.tab, tabs.length - 1)
-      return { ...s, tabs, tab }
+      return { ...s, tabs, tab, filter: "" }
     }
     case "tab-move": {
       const len = s.tabs.length
       if (len < 2) return s
       const to = (((s.tab + c.by) % len) + len) % len
       if (to === s.tab) return s
-      const tabs = s.tabs.slice()
-      const [moved] = tabs.splice(s.tab, 1)
-      tabs.splice(to, 0, moved!)
-      return { ...s, tabs, tab: to }
+      return { ...s, tab: to, filter: "" }
     }
     case "tab-open": {
-      if (c.n >= 1 && c.n <= s.tabs.length) {
+      if (c.n < 1) return s
+      if (c.n <= s.tabs.length) {
         if (c.n - 1 === s.tab) return s
         return { ...s, tab: c.n - 1, filter: "" }
       }
@@ -282,10 +289,10 @@ export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: numbe
       if (c.all) {
         if (c.value === "toggle") {
           const all = visible(s, ctx.arrange)
+          if (all.length === 0) return s
           const marked = new Set(s.marked)
-          const everyMarked = all.every((e) => marked.has(e.path))
           for (const e of all) {
-            if (everyMarked) marked.delete(e.path)
+            if (marked.has(e.path)) marked.delete(e.path)
             else marked.add(e.path)
           }
           return { ...s, marked }
@@ -295,8 +302,9 @@ export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: numbe
       let next = s
       if (c.value === "toggle") next = toggleMarks(s, ctx.arrange)
       else {
-        const path = s.cursor.get(dirOf(s))
-        if (path === undefined) return s
+        const entry = current(s, ctx.arrange)
+        if (entry === undefined) return s
+        const path = entry.path
         const marked = new Set(s.marked)
         if (c.value) marked.add(path)
         else marked.delete(path)
@@ -339,16 +347,16 @@ export function apply(s: State, c: Command, ctx: { arrange: Arrange; page: numbe
     }
     case "search": {
       const entries = visible(s, ctx.arrange)
-      const index = Math.max(0, entries.findIndex((e) => e.path === s.cursor.get(dirOf(s))))
-      const found = seekMatch({ ...s, search: c.pattern }, ctx.arrange, entries, index, true)
+      const index = Math.max(0, cursorIndex(s, ctx.arrange, entries))
+      const found = seekMatch({ ...s, search: c.pattern }, entries, index, true)
       if (found === undefined) return s.search === c.pattern ? s : { ...s, search: c.pattern }
       return found
     }
     case "search-next": {
       if (s.search === "") return s
       const entries = visible(s, ctx.arrange)
-      const index = Math.max(0, entries.findIndex((e) => e.path === s.cursor.get(dirOf(s))))
-      const found = seekMatch(s, ctx.arrange, entries, c.forward ? index + 1 : index, c.forward)
+      const index = cursorIndex(s, ctx.arrange, entries)
+      const found = seekMatch(s, entries, c.forward ? index + 1 : index, c.forward)
       return found ?? s
     }
     case "filter": {

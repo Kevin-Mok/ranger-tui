@@ -15,6 +15,16 @@ import type { Command, Entry, Settings } from "../src/types.ts"
 const CWD = "/d"
 const identity: Arrange = (entries) => entries
 
+// Hides dotfiles, applies the live filter and sorts by name.
+const hideFilterSort: Arrange = (entries, settings, filter) => {
+  const shown = entries.filter((e) => settings.showHidden || !settings.hiddenFilter.test(e.name))
+  const filtered =
+    filter === ""
+      ? shown
+      : shown.filter((e) => e.name.toLowerCase().includes(filter.toLowerCase()))
+  return filtered.slice().sort((a, b) => a.name.localeCompare(b.name))
+}
+
 function mkSettings(over: Partial<Settings> = {}): Settings {
   return {
     columnRatios: [1, 2, 3],
@@ -57,8 +67,12 @@ function cursorOf(s: State, dir = s.tabs[s.tab]!.cwd): string | undefined {
   return s.cursor.get(dir)
 }
 
+function ctxFor(arrange: Arrange, over: { count?: number; page?: number } = {}) {
+  return { arrange, page: over.page ?? 10, count: over.count }
+}
+
 function ctx(over: { count?: number; page?: number } = {}) {
-  return { arrange: identity, page: over.page ?? 10, count: over.count }
+  return ctxFor(identity, over)
 }
 
 function run(s: State, command: Command, over: { count?: number; page?: number } = {}): State {
@@ -71,12 +85,12 @@ function base(extra: Entry[] = [], settings = mkSettings()): State {
     mkEntry("b"),
     mkEntry("c"),
     ...extra,
-  ])
+  ], identity)
 }
 
 describe("rule 1: cursor follows a path per directory", () => {
   test("loaded selects the first entry and keeps the cursor by path", () => {
-    const s = loaded(initial(CWD, mkSettings()), CWD, [mkEntry("a"), mkEntry("b")])
+    const s = loaded(initial(CWD, mkSettings()), CWD, [mkEntry("a"), mkEntry("b")], identity)
     expect(cursorOf(s)).toBe(`${CWD}/a`)
     expect(current(s, identity)?.name).toBe("a")
 
@@ -84,21 +98,21 @@ describe("rule 1: cursor follows a path per directory", () => {
     expect(cursorOf(moved)).toBe(`${CWD}/b`)
     expect(current(moved, identity)?.name).toBe("b")
 
-    const reloaded = loaded(moved, CWD, [mkEntry("x"), mkEntry("a"), mkEntry("b")])
+    const reloaded = loaded(moved, CWD, [mkEntry("x"), mkEntry("a"), mkEntry("b")], identity)
     expect(cursorOf(reloaded)).toBe(`${CWD}/b`)
   })
 
   test("a vanished path falls back to its old index, or the last entry", () => {
     let s = base()
     s = select(s, `${CWD}/b`)
-    s = loaded(s, CWD, [mkEntry("a"), mkEntry("c")])
+    s = loaded(s, CWD, [mkEntry("a"), mkEntry("c")], identity)
     expect(cursorOf(s)).toBe(`${CWD}/c`)
 
     s = select(s, `${CWD}/a`)
-    s = loaded(s, CWD, [mkEntry("c")])
+    s = loaded(s, CWD, [mkEntry("c")], identity)
     expect(cursorOf(s)).toBe(`${CWD}/c`)
 
-    s = loaded(s, CWD, [])
+    s = loaded(s, CWD, [], identity)
     expect(cursorOf(s)).toBeUndefined()
     expect(current(s, identity)).toBeUndefined()
   })
@@ -106,9 +120,184 @@ describe("rule 1: cursor follows a path per directory", () => {
   test("loaded keeps per-directory cursors apart", () => {
     let s = base()
     s = select(s, `${CWD}/c`)
-    s = loaded(s, "/other", [mkEntry("z", { path: "/other/z" })])
+    s = loaded(s, "/other", [mkEntry("z", { path: "/other/z" })], identity)
     expect(cursorOf(s)).toBe(`${CWD}/c`)
     expect(cursorOf(s, "/other")).toBe("/other/z")
+  })
+})
+
+describe("fix: cursor comes from the arranged visible list", () => {
+  test("unsorted entries with hidden files select the first visible entry", () => {
+    const s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("c"), mkEntry(".h"), mkEntry("a"), mkEntry("b")],
+      hideFilterSort,
+    )
+    expect(visible(s, hideFilterSort).map((e) => e.name)).toEqual(["a", "b", "c"])
+    expect(cursorOf(s)).toBe(`${CWD}/a`)
+    expect(current(s, hideFilterSort)?.name).toBe("a")
+  })
+
+  test("keeps the old path while it stays visible", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("c"), mkEntry("a"), mkEntry("b")],
+      hideFilterSort,
+    )
+    s = select(s, `${CWD}/b`)
+    s = loaded(s, CWD, [mkEntry("b"), mkEntry("d"), mkEntry("a")], hideFilterSort)
+    expect(cursorOf(s)).toBe(`${CWD}/b`)
+    expect(current(s, hideFilterSort)?.name).toBe("b")
+  })
+
+  test("falls back to the old visible index, clamped, then the first visible", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("c"), mkEntry("a"), mkEntry("b")],
+      hideFilterSort,
+    )
+    // b was visible at index 1 of [a, b, c]; it vanishes and c takes that slot.
+    s = select(s, `${CWD}/b`)
+    s = loaded(s, CWD, [mkEntry("c"), mkEntry("a")], hideFilterSort)
+    expect(cursorOf(s)).toBe(`${CWD}/c`)
+
+    // A hidden raw cursor is not visible, so the first visible entry wins.
+    s = loaded(initial(CWD, mkSettings()), CWD, [mkEntry("b"), mkEntry(".h"), mkEntry("a")], hideFilterSort)
+    s = select(s, `${CWD}/.h`)
+    s = loaded(s, CWD, [mkEntry(".h"), mkEntry("c")], hideFilterSort)
+    expect(cursorOf(s)).toBe(`${CWD}/c`)
+  })
+
+  test("changing the filter re-picks the cursor from the filtered list", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("c"), mkEntry("b"), mkEntry("a")],
+      hideFilterSort,
+    )
+    s = run(s, { type: "filter", pattern: "B" })
+    s = loaded(s, CWD, [mkEntry("d"), mkEntry("a"), mkEntry("b")], hideFilterSort)
+    expect(cursorOf(s)).toBe(`${CWD}/b`)
+  })
+})
+
+describe("fix: current and every action start from current()", () => {
+  test("current returns the first visible entry when the cursor is missing", () => {
+    const s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("b"), mkEntry("a")],
+      hideFilterSort,
+    )
+    const missing: State = { ...s, cursor: new Map<string, string>() }
+    expect(current(missing, hideFilterSort)?.name).toBe("a")
+  })
+
+  test("current returns the first visible entry when the cursor is hidden", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("b"), mkEntry(".h"), mkEntry("a")],
+      hideFilterSort,
+    )
+    s = select(s, `${CWD}/.h`)
+    expect(cursorOf(s)).toBe(`${CWD}/.h`)
+    expect(current(s, hideFilterSort)?.name).toBe("a")
+  })
+
+  test("mark, buffer, move and search-next start from current, not the raw cursor", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("a1"), mkEntry(".h"), mkEntry("a2"), mkEntry("b1")],
+      hideFilterSort,
+    )
+    s = select(s, `${CWD}/.h`)
+
+    const marked = apply(s, { type: "mark", all: false, value: "toggle" }, ctxFor(hideFilterSort))
+    expect([...marked.marked]).toEqual([`${CWD}/a1`])
+    expect(cursorOf(marked)).toBe(`${CWD}/a2`)
+
+    const copied = apply(s, { type: "buffer", op: "copy", mode: "set" }, ctxFor(hideFilterSort))
+    expect(copied.buffer.paths).toEqual([`${CWD}/a1`])
+
+    const searched = apply(s, { type: "search", pattern: "a" }, ctxFor(hideFilterSort))
+    expect(cursorOf(searched)).toBe(`${CWD}/a1`)
+
+    // forward search-next must move past the current row, not restart at the first match
+    const next = apply(searched, { type: "search-next", forward: true }, ctxFor(hideFilterSort))
+    expect(cursorOf(next)).toBe(`${CWD}/a2`)
+  })
+
+  test("an invisible file is never targeted", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("a"), mkEntry(".h"), mkEntry("b")],
+      hideFilterSort,
+    )
+    s = select(s, `${CWD}/.h`)
+    const markedHidden = apply(s, { type: "mark", all: false, value: true }, ctx())
+    expect([...markedHidden.marked]).toEqual([`${CWD}/.h`])
+    expect(targets(markedHidden, hideFilterSort)).toEqual([`${CWD}/a`])
+
+    const cut = apply(markedHidden, { type: "buffer", op: "cut", mode: "set" }, ctxFor(hideFilterSort))
+    expect(cut.buffer.paths).toEqual([`${CWD}/a`])
+  })
+})
+
+describe("fix: targets only counts visible marks", () => {
+  test("marked entries are filtered to the visible entries of the current directory", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("b"), mkEntry(".h"), mkEntry("a")],
+      hideFilterSort,
+    )
+    s = select(s, `${CWD}/.h`)
+    s = apply(s, { type: "mark", all: false, value: true }, ctx())
+    expect(targets(s, hideFilterSort)).toEqual([`${CWD}/a`])
+
+    s = apply(s, { type: "mark", all: true, value: true }, ctxFor(hideFilterSort))
+    expect(targets(s, hideFilterSort)).toEqual([`${CWD}/a`, `${CWD}/b`])
+
+    s = run(s, { type: "filter", pattern: "b" })
+    expect(targets(s, hideFilterSort)).toEqual([`${CWD}/b`])
+  })
+
+  test("targets falls back to current when no mark is visible", () => {
+    const s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("a"), mkEntry(".h"), mkEntry("b")],
+      hideFilterSort,
+    )
+    const hiddenMark: State = { ...s, marked: new Set([`${CWD}/.h`]) }
+    expect(targets(hiddenMark, hideFilterSort)).toEqual([`${CWD}/a`])
+  })
+})
+
+describe("fix: search-next backward picks the nearest match", () => {
+  test("nearest match before the cursor, wrapping to the last match", () => {
+    let s = loaded(
+      initial(CWD, mkSettings()),
+      CWD,
+      [mkEntry("a1"), mkEntry("b1"), mkEntry("a2"), mkEntry("b2"), mkEntry("a3")],
+      identity,
+    )
+    s = run(s, { type: "search", pattern: "a" })
+    expect(cursorOf(s)).toBe(`${CWD}/a1`)
+
+    s = select(s, `${CWD}/b2`)
+    s = run(s, { type: "search-next", forward: false })
+    expect(cursorOf(s)).toBe(`${CWD}/a2`)
+
+    s = select(s, `${CWD}/a1`)
+    s = run(s, { type: "search-next", forward: false })
+    expect(cursorOf(s)).toBe(`${CWD}/a3`)
   })
 })
 
@@ -152,8 +341,8 @@ describe("rule 2: move", () => {
   test("dx -1 goes to the parent and selects the directory just left", () => {
     const settings = mkSettings()
     let s = initial("/d/e", settings)
-    s = loaded(s, "/d", [mkEntry("e", { path: "/d/e", isDir: true })])
-    s = loaded(s, "/d/e", [mkEntry("x", { path: "/d/e/x" })])
+    s = loaded(s, "/d", [mkEntry("e", { path: "/d/e", isDir: true })], identity)
+    s = loaded(s, "/d/e", [mkEntry("x", { path: "/d/e/x" })], identity)
     s = run(s, { type: "filter", pattern: "zz" })
     const parent = run(s, { type: "move", dx: -1, dy: 0, pages: false })
     expect(parent.tabs[parent.tab]!.cwd).toBe("/d")
@@ -165,7 +354,7 @@ describe("rule 2: move", () => {
 
   test("dx 1 enters a directory, and on a file returns the same object", () => {
     let s = base([mkEntry("dir", { path: `${CWD}/dir`, isDir: true })])
-    s = loaded(s, `${CWD}/dir`, [mkEntry("inside", { path: `${CWD}/dir/inside` })])
+    s = loaded(s, `${CWD}/dir`, [mkEntry("inside", { path: `${CWD}/dir/inside` })], identity)
     s = select(s, `${CWD}/dir`)
     const entered = run(s, { type: "move", dx: 1, dy: 0, pages: false })
     expect(entered.tabs[entered.tab]!.cwd).toBe(`${CWD}/dir`)
@@ -246,16 +435,37 @@ describe("rule 4: tabs", () => {
     expect(s.tabs[2]!.cwd).toBe(CWD)
   })
 
-  test("tab-move wraps", () => {
+  test("tab-move switches the active tab by N with wrapping and keeps tab order", () => {
     let s = base()
     s = run(s, { type: "tab-new", path: "/x" })
     s = run(s, { type: "tab-new", path: "/y" })
     const one = run(s, { type: "tab-move", by: 1 })
     expect(one.tab).toBe(0)
-    expect(one.tabs.map((t) => t.cwd)).toEqual(["/y", CWD, "/x"])
+    expect(one.tabs.map((t) => t.cwd)).toEqual([CWD, "/x", "/y"])
     const wrapped = run(one, { type: "tab-move", by: -1 })
     expect(wrapped.tab).toBe(2)
     expect(wrapped.tabs.map((t) => t.cwd)).toEqual([CWD, "/x", "/y"])
+    expect(run(wrapped, { type: "tab-move", by: 0 })).toBe(wrapped)
+  })
+
+  test("tab-move and tab-close clear the filter when the active tab changes", () => {
+    let s = base()
+    s = run(s, { type: "tab-new", path: "/x" })
+    s = run(s, { type: "filter", pattern: "b" })
+    expect(s.filter).toBe("b")
+    const moved = run(s, { type: "tab-move", by: 1 })
+    expect(moved.tab).toBe(0)
+    expect(moved.filter).toBe("")
+
+    const filtered = run(run(base(), { type: "tab-new", path: "/x" }), { type: "filter", pattern: "b" })
+    const closed = run(filtered, { type: "tab-close" })
+    expect(closed.filter).toBe("")
+  })
+
+  test("tab-open with n < 1 returns the same state object", () => {
+    const s = base()
+    expect(run(s, { type: "tab-open", n: 0 })).toBe(s)
+    expect(run(s, { type: "tab-open", n: -3 })).toBe(s)
   })
 })
 
@@ -281,10 +491,21 @@ describe("rule 5: marks", () => {
     expect(cursorOf(explicit)).toBe(`${CWD}/a`)
   })
 
+  test("mark all toggle inverts each visible entry on its own", () => {
+    const s = run(base(), { type: "mark", all: false, value: true })
+    expect([...s.marked]).toEqual([`${CWD}/a`])
+
+    const inverted = run(s, { type: "mark", all: true, value: "toggle" })
+    expect([...inverted.marked].sort()).toEqual([`${CWD}/b`, `${CWD}/c`])
+
+    const every = run(inverted, { type: "mark", all: true, value: "toggle" })
+    expect([...every.marked].sort()).toEqual([`${CWD}/a`])
+  })
+
   test("loaded drops marks for files that no longer exist in that directory", () => {
     let s = base()
     s = run(s, { type: "mark", all: true, value: true })
-    s = loaded(s, CWD, [mkEntry("a"), mkEntry("c")])
+    s = loaded(s, CWD, [mkEntry("a"), mkEntry("c")], identity)
     expect([...s.marked]).toEqual([`${CWD}/a`, `${CWD}/c`])
   })
 })
@@ -306,7 +527,7 @@ describe("rule 6: buffer", () => {
     s = run(s, { type: "mark", all: false, value: true })
     expect(targets(s, identity)).toEqual([`${CWD}/c`])
     expect(targets(base(), identity)).toEqual([`${CWD}/a`])
-    expect(targets(loaded(initial(CWD, mkSettings()), CWD, []), identity)).toEqual([])
+    expect(targets(loaded(initial(CWD, mkSettings()), CWD, [], identity), identity)).toEqual([])
   })
 
   test("add, remove, toggle and op changes", () => {
@@ -342,7 +563,7 @@ describe("rule 7: search", () => {
       mkEntry("b1"),
       mkEntry("a2"),
       mkEntry("b2"),
-    ])
+    ], identity)
     const fromTop = run(s, { type: "search", pattern: "A" })
     expect(cursorOf(fromTop)).toBe(`${CWD}/a1`)
     expect(fromTop.search).toBe("A")
@@ -364,7 +585,7 @@ describe("rule 7: search", () => {
       mkEntry("b1"),
       mkEntry("a2"),
       mkEntry("b2"),
-    ])
+    ], identity)
     s = run(s, { type: "search", pattern: "a" })
     expect(cursorOf(s)).toBe(`${CWD}/a1`)
     s = run(s, { type: "search-next", forward: true })
@@ -435,7 +656,7 @@ describe("rule 8: set and untouched commands", () => {
     s = run(s, { type: "filter", pattern: "B" })
     expect(visible(s, filtering).map((e) => e.name)).toEqual(["b"])
     expect(s.filter).toBe("B")
-    s = loaded(s, "/other", [mkEntry("a", { path: "/other/a" })])
+    s = loaded(s, "/other", [mkEntry("a", { path: "/other/a" })], identity)
     expect(visible(s, filtering, "/other").map((e) => e.name)).toEqual(["a"])
   })
 
